@@ -38,3 +38,61 @@ create table public.admin_notes (
 
 create index on public.complaints (reporter_id);
 create index on public.admin_notes (complaint_id);
+
+-- 3. Is the signed-in user an administrator?
+create function public.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+
+-- 4. Make a profile for every new account. The role is always resident.
+create function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.profiles (id, full_name, email, area)
+  values (new.id,
+          coalesce(new.raw_user_meta_data ->> 'full_name', 'Not set'),
+          new.email,
+          coalesce(new.raw_user_meta_data ->> 'area', 'Not set'));
+  return new;
+end;
+$$;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- 5. Status rules: one stage forward at a time, administrators only
+create function public.check_complaint_update() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status is distinct from old.status then
+    if not public.is_admin() then
+      raise exception 'Only an administrator can change the status';
+    end if;
+    if not ((old.status = 'Pending'     and new.status = 'Seen')
+         or (old.status = 'Seen'        and new.status = 'In Progress')
+         or (old.status = 'In Progress' and new.status = 'Resolved')) then
+      raise exception 'Status must move forward one stage at a time';
+    end if;
+    if new.status = 'Resolved' then
+      new.resolved_at := now();
+    end if;
+  end if;
+  if public.is_admin() and
+     (new.category, new.area, new.landmark, new.description, new.image_path)
+     is distinct from
+     (old.category, old.area, old.landmark, old.description, old.image_path) then
+    raise exception 'Administrators cannot edit what a resident wrote';
+  end if;
+  return new;
+end;
+$$;
+create trigger complaint_update before update on public.complaints
+  for each row execute function public.check_complaint_update();
+
+-- 6. Completed reports: only category, area and dates
+create function public.completed_reports()
+returns table (category text, area text, reported_on date, resolved_on date)
+language sql stable security definer set search_path = '' as $$
+  select c.category, c.area, c.created_at::date, c.resolved_at::date
+  from public.complaints c where c.status = 'Resolved' order by c.resolved_at desc;
+$$;

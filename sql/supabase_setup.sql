@@ -109,3 +109,37 @@ grant update (note_text) on public.admin_notes to authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 grant execute on function public.is_admin(), public.completed_reports() to authenticated;
+
+-- 8. Row Level Security: which rows each person may touch
+alter table public.profiles    enable row level security;
+alter table public.complaints  enable row level security;
+alter table public.admin_notes enable row level security;
+
+-- Profiles
+create policy "Read own profile, admins read all" on public.profiles
+  for select to authenticated using (id = auth.uid() or public.is_admin());
+create policy "Edit own profile" on public.profiles
+  for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+
+-- Complaints
+create policy "Read own reports, admins read all" on public.complaints
+  for select to authenticated using (reporter_id = auth.uid() or public.is_admin());
+create policy "Residents submit reports" on public.complaints
+  for insert to authenticated with check (reporter_id = auth.uid() and not public.is_admin());
+create policy "Residents edit own Pending reports" on public.complaints
+  for update to authenticated
+  using (reporter_id = auth.uid() and status = 'Pending')
+  with check (reporter_id = auth.uid() and status = 'Pending');
+create policy "Admins update status" on public.complaints
+  for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy "Residents delete own Pending reports" on public.complaints
+  for delete to authenticated using (reporter_id = auth.uid() and status = 'Pending');
+
+-- Admin notes
+create policy "Read notes on own reports, admins read all" on public.admin_notes
+  for select to authenticated using (public.is_admin() or exists (
+    select 1 from public.complaints c where c.id = complaint_id and c.reporter_id = auth.uid()));
+create policy "Admins add notes" on public.admin_notes
+  for insert to authenticated with check (public.is_admin());
+create policy "Admins edit notes" on public.admin_notes
+  for update to authenticated using (public.is_admin()) with check (public.is_admin());

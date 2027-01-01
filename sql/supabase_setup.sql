@@ -143,3 +143,25 @@ create policy "Admins add notes" on public.admin_notes
   for insert to authenticated with check (public.is_admin());
 create policy "Admins edit notes" on public.admin_notes
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
+
+  -- 9. Photos: a private bucket, 2 MB, JPG or PNG.
+-- Each photo is saved in a folder named after the resident's user ID.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('complaint-images', 'complaint-images', false, 2097152, array['image/jpeg', 'image/png']);
+
+create policy "Residents upload own photos" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'complaint-images'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and not public.is_admin());
+create policy "Read own photos, admins read all" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'complaint-images'
+    and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
+create policy "Residents delete own photos" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'complaint-images'
+    and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 10. Realtime: send changes to open pages straight away
+alter publication supabase_realtime add table public.complaints, public.admin_notes;

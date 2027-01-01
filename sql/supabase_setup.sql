@@ -96,3 +96,16 @@ language sql stable security definer set search_path = '' as $$
   select c.category, c.area, c.created_at::date, c.resolved_at::date
   from public.complaints c where c.status = 'Resolved' order by c.resolved_at desc;
 $$;
+
+-- 7. What signed-in users may touch at all. Signed-out visitors get nothing.
+revoke all on public.profiles, public.complaints, public.admin_notes from anon, authenticated;
+grant select on public.profiles, public.complaints, public.admin_notes to authenticated;
+grant update (full_name, area) on public.profiles to authenticated;
+grant insert (category, area, landmark, description, image_path) on public.complaints to authenticated;
+grant update (category, area, landmark, description, image_path, status) on public.complaints to authenticated;
+grant delete on public.complaints to authenticated;
+grant insert (complaint_id, note_text) on public.admin_notes to authenticated;
+grant update (note_text) on public.admin_notes to authenticated;
+
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.is_admin(), public.completed_reports() to authenticated;
